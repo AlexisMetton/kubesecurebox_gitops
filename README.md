@@ -186,3 +186,4 @@ kubectl logs -n argocd deployment/argocd-application-controller
 - [ArgoCD Documentation](https://argo-cd.readthedocs.io/)
 - [Sealed Secrets](https://github.com/bitnami-labs/sealed-secrets)
 - [NFS Subdir External Provisioner](https://github.com/kubernetes-sigs/nfs-subdir-external-provisioner)
+
