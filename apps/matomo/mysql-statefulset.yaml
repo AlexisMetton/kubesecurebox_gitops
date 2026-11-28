@@ -36,6 +36,9 @@ spec:
       containers:
         - name: mysql
           image: mysql:8.0
+          args:
+            - --innodb-buffer-pool-size=512M
+            - --max-allowed-packet=64M
           ports:
             - containerPort: 3306
               name: mysql
@@ -65,11 +68,11 @@ spec:
               mountPath: /var/lib/mysql
           resources:
             requests:
-              memory: "256Mi"
-              cpu: "100m"
-            limits:
               memory: "512Mi"
-              cpu: "500m"
+              cpu: "200m"
+            limits:
+              memory: "1536Mi"
+              cpu: "1000m"
   volumeClaimTemplates:
     - metadata:
         name: mysql-data

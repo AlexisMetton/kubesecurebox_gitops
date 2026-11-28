@@ -10,6 +10,8 @@ metadata:
     app: matomo
 spec:
   replicas: 1
+  # La migration 5 -> 6 altere log_visit ; laisser le temps au demarrage.
+  progressDeadlineSeconds: 1800
   selector:
     matchLabels:
       app: matomo
@@ -20,11 +22,40 @@ spec:
     spec:
       containers:
         - name: matomo
-          image: matomo:latest
+          image: matomo:6.0.0
+          imagePullPolicy: IfNotPresent
+          # Le volume masque /var/www/html : l'image ne met pas a jour le code
+          # toute seule. On recopie les sources en conservant config.ini.php,
+          # puis core:update applique les migrations.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              printf 'memory_limit=%s\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
+              cd /var/www/html
+              if [ -f core/Version.php ] && [ -f /usr/src/matomo/core/Version.php ]; then
+                CURRENT=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" core/Version.php | head -n 1)
+                IMAGE=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" /usr/src/matomo/core/Version.php | head -n 1)
+                if [ -n "$CURRENT" ] && [ -n "$IMAGE" ] && [ "$CURRENT" != "$IMAGE" ]; then
+                  echo "Matomo: mise a jour ${CURRENT} -> ${IMAGE}"
+                  if [ -f config/config.ini.php ]; then
+                    cp -a config/config.ini.php /tmp/config.ini.php
+                  fi
+                  tar cf - --one-file-system -C /usr/src/matomo . | tar xf -
+                  if [ -f /tmp/config.ini.php ]; then
+                    cp -a /tmp/config.ini.php config/config.ini.php
+                  fi
+                  chown -R www-data:www-data /var/www/html
+                  su -s /bin/sh www-data -c "php /var/www/html/console core:update --yes"
+                fi
+              fi
+              exec /entrypoint.sh apache2-foreground
           ports:
             - containerPort: 80
               name: http
           env:
+            - name: PHP_MEMORY_LIMIT
+              value: "512M"
             - name: MATOMO_DATABASE_HOST
               value: mysql
             - name: MATOMO_DATABASE_ADAPTER
@@ -51,11 +82,11 @@ spec:
               mountPath: /var/www/html
           resources:
             requests:
-              memory: "256Mi"
-              cpu: "100m"
-            limits:
               memory: "512Mi"
-              cpu: "500m"
+              cpu: "200m"
+            limits:
+              memory: "2Gi"
+              cpu: "1500m"
       volumes:
         - name: matomo-data
           persistentVolumeClaim:
