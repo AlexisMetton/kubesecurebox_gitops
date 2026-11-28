@@ -13,8 +13,8 @@ resources:
   - matomo
   - phpmyadmin
   - portainer
-  - stock-analyzer
-  - personal-rag
+  # - stock-analyzer  # Désactivé — décommenter pour redéployer
+  # - personal-rag    # Désactivé — décommenter pour redéployer
   - mcp-hub
-  - pentest-lab
+  # - pentest-lab     # Désactivé — décommenter pour redéployer
   # - openclaw  # Désactivé — assistant Discord IA ; décommenter pour redéployer
