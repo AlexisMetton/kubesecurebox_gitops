@@ -10,10 +10,14 @@ metadata:
   namespace: matomo
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
-    # Rate limiting pour protéger contre le brute force (valeurs strictes)
-    nginx.ingress.kubernetes.io/limit-rpm: "30"
-    nginx.ingress.kubernetes.io/limit-rps: "5"
-    nginx.ingress.kubernetes.io/limit-connections: "5"
+    # Le tableau de bord envoie plusieurs dizaines de requêtes d'un coup.
+    # 5 req/s et 5 connexions faisaient échouer des widgets (message « Oups »).
+    # Matomo verrouille déjà les tentatives de connexion répétées.
+    nginx.ingress.kubernetes.io/limit-rpm: "2000"
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    nginx.ingress.kubernetes.io/limit-connections: "40"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
 spec:
   ingressClassName: nginx
   rules:

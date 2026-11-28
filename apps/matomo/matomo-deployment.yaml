@@ -31,7 +31,7 @@ spec:
           args:
             - |
               set -eu
-              printf 'memory_limit=%s\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
+              printf 'memory_limit=%s\nmax_execution_time=120\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
               cd /var/www/html
               if [ -f core/Version.php ] && [ -f /usr/src/matomo/core/Version.php ]; then
                 CURRENT=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" core/Version.php | head -n 1)
@@ -48,6 +48,9 @@ spec:
                   chown -R www-data:www-data /var/www/html
                   su -s /bin/sh www-data -c "php /var/www/html/console core:update --yes"
                 fi
+              fi
+              if [ -f config/config.ini.php ]; then
+                su -s /bin/sh www-data -c "php /var/www/html/console config:set 'General.browser_archiving_disabled_enforce=1'" || echo "Matomo: config:set ignore"
               fi
               exec /entrypoint.sh apache2-foreground
           ports:
@@ -87,6 +90,44 @@ spec:
             limits:
               memory: "2Gi"
               cpu: "1500m"
+        # Les rapports du jour ne sont plus calculés dans la requête du navigateur,
+        # ce qui provoquait le message « Oups » sur les widgets.
+        - name: archiver
+          image: matomo:6.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              printf 'memory_limit=%s\nmax_execution_time=0\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
+              i=0
+              while [ ! -f /var/www/html/config/config.ini.php ] || [ ! -f /var/www/html/console ]; do
+                i=$((i + 1))
+                if [ "$i" -gt 60 ]; then
+                  echo "Archivage: configuration introuvable"
+                  exit 1
+                fi
+                sleep 5
+              done
+              sleep 60
+              while true; do
+                echo "Archivage: debut"
+                su -s /bin/sh www-data -c "php /var/www/html/console core:archive --url=https://matomo.kubesecurebox.com" || echo "Archivage: echec"
+                sleep 600
+              done
+          env:
+            - name: PHP_MEMORY_LIMIT
+              value: "512M"
+          volumeMounts:
+            - name: matomo-data
+              mountPath: /var/www/html
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "50m"
+            limits:
+              memory: "768Mi"
+              cpu: "1000m"
       volumes:
         - name: matomo-data
           persistentVolumeClaim:
