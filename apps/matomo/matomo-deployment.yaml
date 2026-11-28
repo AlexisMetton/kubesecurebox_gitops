@@ -24,30 +24,61 @@ spec:
         - name: matomo
           image: matomo:6.0.0
           imagePullPolicy: IfNotPresent
-          # Le volume masque /var/www/html : l'image ne met pas a jour le code
-          # toute seule. On recopie les sources en conservant config.ini.php,
-          # puis core:update applique les migrations.
+          # Le volume masque /var/www/html. Une simple extraction laisse les fichiers
+          # supprimés par la nouvelle version (ex. BotTracking/AIAssistantReports.php).
+          # On remplace les répertoires du code, en conservant config et plugins tiers.
           command: ["/bin/sh", "-c"]
           args:
             - |
               set -eu
               printf 'memory_limit=%s\nmax_execution_time=120\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
               cd /var/www/html
-              if [ -f core/Version.php ] && [ -f /usr/src/matomo/core/Version.php ]; then
-                CURRENT=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" core/Version.php | head -n 1)
-                IMAGE=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" /usr/src/matomo/core/Version.php | head -n 1)
-                if [ -n "$CURRENT" ] && [ -n "$IMAGE" ] && [ "$CURRENT" != "$IMAGE" ]; then
-                  echo "Matomo: mise a jour ${CURRENT} -> ${IMAGE}"
-                  if [ -f config/config.ini.php ]; then
-                    cp -a config/config.ini.php /tmp/config.ini.php
-                  fi
-                  tar cf - --one-file-system -C /usr/src/matomo . | tar xf -
-                  if [ -f /tmp/config.ini.php ]; then
-                    cp -a /tmp/config.ini.php config/config.ini.php
-                  fi
-                  chown -R www-data:www-data /var/www/html
+              IMAGE=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" /usr/src/matomo/core/Version.php | head -n 1)
+              STAMP=.kubesecurebox-code-sync
+              SYNCED=""
+              if [ -f "$STAMP" ]; then
+                SYNCED=$(cat "$STAMP")
+              fi
+              if [ -n "$IMAGE" ] && [ "$SYNCED" != "$IMAGE" ]; then
+                echo "Matomo: synchronisation du code -> ${IMAGE}"
+                rm -rf /tmp/matomo-preserve
+                mkdir -p /tmp/matomo-preserve/plugins
+                if [ -f config/config.ini.php ]; then
+                  cp -a config/config.ini.php /tmp/matomo-preserve/config.ini.php
+                fi
+                if [ -d misc/user ]; then
+                  cp -a misc/user /tmp/matomo-preserve/misc-user
+                fi
+                if [ -d plugins ]; then
+                  for d in plugins/*; do
+                    [ -d "$d" ] || continue
+                    name=$(basename "$d")
+                    if [ ! -d "/usr/src/matomo/plugins/$name" ]; then
+                      cp -a "$d" "/tmp/matomo-preserve/plugins/$name"
+                    fi
+                  done
+                fi
+                for dir in core plugins vendor libs node_modules lang js misc; do
+                  rm -rf "$dir"
+                done
+                tar cf - --one-file-system -C /usr/src/matomo . | tar xf -
+                if [ -f /tmp/matomo-preserve/config.ini.php ]; then
+                  cp -a /tmp/matomo-preserve/config.ini.php config/config.ini.php
+                fi
+                if [ -d /tmp/matomo-preserve/misc-user ]; then
+                  rm -rf misc/user
+                  cp -a /tmp/matomo-preserve/misc-user misc/user
+                fi
+                if [ -n "$(ls -A /tmp/matomo-preserve/plugins 2>/dev/null)" ]; then
+                  cp -a /tmp/matomo-preserve/plugins/. plugins/
+                fi
+                rm -rf tmp/cache tmp/templates_c
+                chown -R www-data:www-data /var/www/html
+                if [ -f config/config.ini.php ]; then
                   su -s /bin/sh www-data -c "php /var/www/html/console core:update --yes"
                 fi
+                printf '%s\n' "$IMAGE" > "$STAMP"
+                chown www-data:www-data "$STAMP"
               fi
               if [ -f config/config.ini.php ]; then
                 su -s /bin/sh www-data -c "php /var/www/html/console config:set 'General.browser_archiving_disabled_enforce=1'" || echo "Matomo: config:set ignore"
@@ -100,16 +131,18 @@ spec:
             - |
               set -eu
               printf 'memory_limit=%s\nmax_execution_time=0\n' "${PHP_MEMORY_LIMIT:-512M}" > /usr/local/etc/php/conf.d/zz-memory-limit.ini
+              IMAGE=$(sed -n "s/.*const VERSION = '\\([^']*\\)'.*/\\1/p" /usr/src/matomo/core/Version.php | head -n 1)
               i=0
-              while [ ! -f /var/www/html/config/config.ini.php ] || [ ! -f /var/www/html/console ]; do
+              while [ "$(cat /var/www/html/.kubesecurebox-code-sync 2>/dev/null || true)" != "$IMAGE" ] \
+                || [ ! -f /var/www/html/config/config.ini.php ]; do
                 i=$((i + 1))
-                if [ "$i" -gt 60 ]; then
-                  echo "Archivage: configuration introuvable"
+                if [ "$i" -gt 120 ]; then
+                  echo "Archivage: synchro du code trop longue"
                   exit 1
                 fi
                 sleep 5
               done
-              sleep 60
+              sleep 30
               while true; do
                 echo "Archivage: debut"
                 su -s /bin/sh www-data -c "php /var/www/html/console core:archive --url=https://matomo.kubesecurebox.com" || echo "Archivage: echec"
